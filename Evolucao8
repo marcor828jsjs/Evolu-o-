@@ -1,0 +1,1744 @@
+-- ============================================================
+-- V17.6 — EVOLUÇÃO AUTO + WEBHOOK
+-- Auto Evolve instantâneo + Discord tops globais
+-- ============================================================
+
+local Players      = game:GetService("Players")
+local RunService   = game:GetService("RunService")
+local RS           = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local UIS          = game:GetService("UserInputService")
+local HttpService  = game:GetService("HttpService")
+local LocalPlayer  = Players.LocalPlayer
+
+local AntRemotes  = RS:WaitForChild("AntRemotes", 10)
+local clientOrbs  = workspace:WaitForChild("ClientOrbs", 10)
+if not AntRemotes then warn("[V17.6] AntRemotes não encontrado"); return end
+
+local Bite           = AntRemotes:FindFirstChild("Bite")
+local RespawnRemote  = AntRemotes:FindFirstChild("Respawn")
+local RollMutation   = AntRemotes:FindFirstChild("RollMutation")
+local EquipMutation  = AntRemotes:FindFirstChild("EquipMutation")
+local HatchPet       = AntRemotes:FindFirstChild("HatchPet")
+local EquipPet       = AntRemotes:FindFirstChild("EquipPet")
+local ClaimDaily     = AntRemotes:FindFirstChild("ClaimDaily")
+local ClaimPlaytime  = AntRemotes:FindFirstChild("ClaimPlaytime")
+local ClaimQuest     = AntRemotes:FindFirstChild("ClaimQuest")
+local ClaimRecord    = AntRemotes:FindFirstChild("ClaimRecord")
+local CommunityClaim = AntRemotes:FindFirstChild("CommunityClaim")
+local Rebirth        = AntRemotes:FindFirstChild("Rebirth")
+local Redeem         = AntRemotes:FindFirstChild("Redeem")
+local XmasTravel     = AntRemotes:FindFirstChild("XmasTravel")
+local Notify         = AntRemotes:FindFirstChild("Notify")
+local Hit            = AntRemotes:FindFirstChild("Hit")
+local EvolveRemote   = AntRemotes:FindFirstChild("Evolve")   -- NOVO
+
+-- ============================================================
+-- CONFIG
+-- ============================================================
+local CFG = {
+ORB_RANGE = 250,
+BR_RADIUS = 500, BR_HEIGHT = 200, BR_LENGTH = 400, BR_STRIDE = 100, BR_MAGNET = 99999,
+MAGNET_SIZES = {
+{size=0,label="OFF"}, {size=100,label="100"}, {size=200,label="200"},
+{size=400,label="400"}, {size=800,label="800"},
+{size=1600,label="1.6K"}, {size=3200,label="3.2K"},
+},
+TP_SETTLE = 0.03, TP_Y = 6, MIN_HP = 50,
+HP_ESCAPE_PCT = 0.12,
+HP_WEAK_PCT   = 0.60,
+HP_RETURN_PCT = 0.90,
+BITE_COOLDOWN = 0.18,
+HEAL_TIMEOUT  = 20,
+FUGA_MIN_DIST = 180,
+FUGA_STUCK_TIME = 6,
+FUGA_MAX_TIME   = 15,
+FUGA_REENTER_CD = 15,
+FUGA_FULLHP_TIME = 2,
+IGNORE_TIME = 20,
+ROLL_INTERVAL = 0.40,
+HATCH_INTERVAL = 0.50,
+EQUIP_INTERVAL = 2.0,
+CLAIM_INTERVAL = 4.0,
+REBIRTH_INTERVAL = 3.0,
+EVOLVE_INTERVAL = 0.12,          -- NOVO: quão rápido tenta evoluir
+WEBHOOK_INTERVAL = 60,           -- NOVO: segundos entre envios
+FALL_Y = -120, TOP_Y = 1500, MAX_RADIUS = 2200, SAFE_CENTER = CFrame.new(0, 60, 0),
+}
+
+local RECORD_KEYS = {"grow","evolve","rebirth","boss","elite","daily","eat","ants","play","kill","collect","food"}
+
+local SPEED_LEVELS = {
+[1] = {label="x1", dwell=0.15, cycle=0.15, ws=100,  batch=1},
+[2] = {label="x2", dwell=0.08, cycle=0.08, ws=200,  batch=1},
+[3] = {label="x3", dwell=0.04, cycle=0.04, ws=300,  batch=1},
+[4] = {label="x4", dwell=0.02, cycle=0.02, ws=500,  batch=1},
+[5] = {label="x5", dwell=0.01, cycle=0.015, ws=700,  batch=2},
+[6] = {label="x6", dwell=0.005, cycle=0.01, ws=1000, batch=3},
+[7] = {label="x7", dwell=0.002, cycle=0.005, ws=1500, batch=5},
+}
+
+local MOB_DAMAGE_TABLE = {
+["Sheep"]=5, ["Horse"]=15, ["Cow"]=36, ["Wolf"]=56, ["Beetle"]=50,
+["Slime"]=85, ["Panda"]=120, ["Vindicator"]=380, ["Creeper"]=620,
+["Witch"]=930, ["PiglinHorde"]=880, ["ZombiePiglin"]=250,
+["IronGolem"]=3100, ["WitherSkeleton"]=9200,
+["CursedEnderman"]=2800, ["Mantis"]=28000,
+}
+
+local CODES = {"UPDATE1","20KLIKES","75KMEMBERS","1KMEMBERS","RELEASE","MONSTER"}
+
+local MUTATION_PT = {
+Venom={nome="Veneno",desc="Aplica veneno causando dano contínuo."},
+Shadow={nome="Sombra",desc="Aumenta furtividade e dano furtivo."},
+Spring={nome="Primavera",desc="Concede impulsos altos de salto."},
+Ghost={nome="Fantasma",desc="Permite atravessar brevemente."},
+Frost={nome="Gelo",desc="Congela e desacelera inimigos."},
+Sharp={nome="Afiado",desc="Aumenta o dano base da mordida."},
+Quake={nome="Terremoto",desc="Gera ondas de choque que atordoam."},
+Phoenix={nome="Fênix",desc="Ressuscita uma vez com chamas."},
+Sweet={nome="Doce",desc="Cura ao coletar/atacar."},
+Swift={nome="Veloz",desc="Aumenta a velocidade de movimento."},
+Vampire={nome="Vampiro",desc="Rouba vida dos inimigos."},
+Honey={nome="Mel",desc="Prende inimigos e regenera vida."},
+Galaxy={nome="Galáxia",desc="Puxa inimigos e causa dano cósmico."},
+Hunter={nome="Caçador",desc="Dano extra contra criaturas."},
+Mend={nome="Regeneração",desc="Aumenta a regeneração passiva."},
+Blazing={nome="Flamejante",desc="Incendeia inimigos."},
+Crystal={nome="Cristal",desc="Cria escudo/reflete dano."},
+Lucky={nome="Sortudo",desc="Aumenta a chance de raridades melhores."},
+Bomb={nome="Bomba",desc="Explosão em área ao atacar."},
+Mirror={nome="Espelho",desc="Reflete dano/projéteis."},
+Spore={nome="Esporos",desc="Libera nuvem tóxica em área."},
+Molten={nome="Derretido",desc="Deixa rastro de lava que queima."},
+Berserk={nome="Fúria",desc="Mais dano quando a vida está baixa."},
+Winged={nome="Alado",desc="Permite planar/voar."},
+ProWing={nome="Asas Pro",desc="Voo aprimorado com mais controle."},
+Acid={nome="Ácido",desc="Corrói defesa e aplica dano ácido."},
+Kraken={nome="Kraken",desc="Puxa inimigos distantes até você."},
+Thunder={nome="Trovão",desc="Raios em cadeia atingem múltiplos."},
+Tough={nome="Resistente",desc="Reduz o dano recebido."},
+Steel={nome="Aço",desc="Aumenta defesa/armadura física."},
+Fire={nome="Fogo",desc="Adiciona dano ígneo aos ataques."},
+GiantSlayer={nome="Matador de Gigantes",desc="Dano massivo extra contra chefes."},
+Thorns={nome="Espinhos",desc="Devolve dano a quem te atacar."},
+Golden={nome="Dourado",desc="Aumenta recompensas de XP e orbes."},
+Aurora={nome="Aurora",desc="Emite luz/cura em área."},
+Supernova={nome="Supernova",desc="Explosão devastadora ao ativar habilidade."},
+}
+
+-- ============================================================
+-- ESTADO
+-- ============================================================
+local S = {
+enabled=false, mode="speed", speedLevel=4, magnetIndex=4,
+noclip=false, boost=false, aoe=false,
+autoRoll=false, autoEquipMut=false, equipMutTarget=nil,
+autoHatch=false, hatchType="Colony", autoEquipPet=false,
+autoClaim=false, autoRebirth=false, autoKillAll=false, antiVoid=false,
+autoRespawn=true, autoPortal=true, freezeMobs=true,
+autoEvolve=false,                    -- NOVO
+webhookUrl="",                       -- NOVO
+webhookEnabled=false,                -- NOVO
+hpMode = "normal",
+originalTarget = nil,
+healStartedAt = 0,
+lastHealPct = nil,
+fugaStuck = nil,
+fugaHighHPSince = nil,
+lastForceExit = 0,
+lastStage = 0, lastMyMaxHP = 0,
+hitCount=0, myDamageEst=0,
+aoeStatus="Desligado", killAllStatus="Desligado",
+portalStatus="Monitorando",
+isEgg = false,
+lastEvolveTry = 0,
+lastWebhook = 0,
+}
+
+local currentTarget = nil
+local lastBiteAt = 0
+local lastRespawnTry = 0
+local lastPortalClick = 0
+local ignorados = {}
+
+local function curSpeed()  return SPEED_LEVELS[S.speedLevel] end
+local function curMagnet() return CFG.MAGNET_SIZES[S.magnetIndex] end
+
+-- ============================================================
+-- UTILS
+-- ============================================================
+local function getChar()
+local c = LocalPlayer.Character
+if not c then return nil, nil, nil end
+return c, c:FindFirstChild("HumanoidRootPart"), c:FindFirstChildOfClass("Humanoid")
+end
+
+local function getMyHP()
+local char = LocalPlayer.Character
+if not char then return 0, 1 end
+local ahp = char:GetAttribute("HP")
+local amax = char:GetAttribute("MaxHP")
+if ahp and amax and amax > 0 then
+return ahp, amax
+end
+local hum = char:FindFirstChildOfClass("Humanoid")
+if hum and hum.MaxHealth > 0 then
+return hum.Health, hum.MaxHealth
+end
+return 0, 1
+end
+
+local function getHumanoidPct()
+local char = LocalPlayer.Character
+if not char then return nil end
+local hum = char:FindFirstChildOfClass("Humanoid")
+if not hum or hum.MaxHealth <= 0 then return nil end
+return hum.Health / hum.MaxHealth
+end
+
+local function getMyEntityId()
+local char = LocalPlayer.Character
+return char and char:GetAttribute("EntityId")
+end
+
+local function getStageInfo()
+local char = LocalPlayer.Character
+local stage = (char and (char:GetAttribute("Stage") or char:GetAttribute("Age"))) or LocalPlayer:GetAttribute("Stage") or 0
+local species = (char and (char:GetAttribute("Species") or char:GetAttribute("Mob"))) or LocalPlayer:GetAttribute("Species") or ""
+local mob = (char and char:GetAttribute("Mob")) or species
+return tonumber(stage) or 0, tostring(species), tostring(mob)
+end
+
+local function isEggPhase()
+local char = LocalPlayer.Character
+if not char then return false end
+local stage, species, mob = getStageInfo()
+local sp = string.lower(species)
+local mb = string.lower(mob)
+if sp:find("egg") or mb:find("egg") then return true end
+local maxHp = char:GetAttribute("MaxHP") or 1
+if stage <= 1 and maxHp <= 80 then return true end
+return false
+end
+
+local function safeInvoke(rf, ...)
+if not rf or not rf:IsA("RemoteFunction") then return false, "no_rf" end
+local args = {...}
+local ok, res = pcall(function() return rf:InvokeServer(table.unpack(args)) end)
+return ok, res
+end
+
+local function safeFire(re, ...)
+if not re or not re:IsA("RemoteEvent") then return false end
+local args = {...}
+local ok = pcall(function() re:FireServer(table.unpack(args)) end)
+return ok
+end
+
+local function fireButton(btn)
+if not btn or not btn.Parent then return false end
+local ok = false
+pcall(function()
+if firesignal then firesignal(btn.MouseButton1Click) ok = true end
+end)
+if not ok then pcall(function() btn:Activate() ok = true end) end
+return ok
+end
+
+-- ============================================================
+-- AUTO EVOLVE (NOVO)
+-- ============================================================
+local function tryAutoEvolve()
+if not S.autoEvolve then return end
+if tick() - S.lastEvolveTry < CFG.EVOLVE_INTERVAL then return end
+S.lastEvolveTry = tick()
+
+local power = LocalPlayer:GetAttribute("Power") or 0
+local need  = LocalPlayer:GetAttribute("Need") or 0
+local evolving = 0
+local char = LocalPlayer.Character
+if char then
+evolving = char:GetAttribute("Evolving") or 0
+end
+
+-- Só tenta se tiver XP suficiente e não estiver no meio de uma evolução
+if power >= need and need > 0 and evolving == 0 then
+if EvolveRemote then
+safeInvoke(EvolveRemote)
+end
+end
+end
+
+task.spawn(function()
+while true do
+task.wait(0.05)
+pcall(tryAutoEvolve)
+end
+end)
+
+-- ============================================================
+-- WEBHOOK DISCORD (NOVO)
+-- ============================================================
+local function formatNumber(n)
+if type(n) \~= "number" then return tostring(n) end
+if n >= 1e15 then return string.format("%.2fQa", n/1e15)
+elseif n >= 1e12 then return string.format("%.2fT", n/1e12)
+elseif n >= 1e9 then return string.format("%.2fB", n/1e9)
+elseif n >= 1e6 then return string.format("%.2fM", n/1e6)
+elseif n >= 1e3 then return string.format("%.1fK", n/1e3)
+else return tostring(math.floor(n)) end
+end
+
+local function sendWebhook()
+if not S.webhookEnabled or S.webhookUrl == "" or #S.webhookUrl < 20 then return end
+if tick() - S.lastWebhook < CFG.WEBHOOK_INTERVAL then return end
+S.lastWebhook = tick()
+
+local totalPower = LocalPlayer:GetAttribute("TotalPower") or 0
+local kills      = LocalPlayer:GetAttribute("Kills") or 0
+local rebirths   = LocalPlayer:GetAttribute("Rebirths") or 0
+local ladderPow  = LocalPlayer:GetAttribute("Ladder_Power") or "?"
+local stage      = LocalPlayer:GetAttribute("Stage") or 0
+local power      = LocalPlayer:GetAttribute("Power") or 0
+local need       = LocalPlayer:GetAttribute("Need") or 0
+
+local content = string.format(
+"**[V17.6] Status Global**\n"..
+"Player: `%s`\n"..
+"Stage: **%s**\n"..
+"Power atual: `%s` / Need: `%s`\n\n"..
+"**TOPS GLOBAIS**\n"..
+"• XP Total (TotalPower): **%s**\n"..
+"• Posição Power Ladder: **#%s**\n"..
+"• Eliminações (Kills): **%s**\n"..
+"• Renascimentos (Rebirths): **%s**\n"..
+"• Timestamp: <t:%d:R>",
+LocalPlayer.Name,
+tostring(stage),
+formatNumber(power),
+formatNumber(need),
+formatNumber(totalPower),
+tostring(ladderPow),
+formatNumber(kills),
+formatNumber(rebirths),
+os.time()
+)
+
+local data = {
+content = content,
+username = "Evolução Auto V17.6",
+}
+
+pcall(function()
+local req = (syn and syn.request) or (http and http.request) or request or http_request
+if req then
+req({
+Url = S.webhookUrl,
+Method = "POST",
+Headers = {["Content-Type"] = "application/json"},
+Body = HttpService:JSONEncode(data)
+})
+end
+end)
+end
+
+task.spawn(function()
+while true do
+task.wait(5)
+pcall(sendWebhook)
+end
+end)
+
+-- ============================================================
+-- FREEZE MOBS
+-- ============================================================
+local function freezeMob(model)
+if not S.freezeMobs or not model or not model.Parent then return end
+pcall(function()
+local hum = model:FindFirstChildOfClass("Humanoid")
+if hum then
+hum.WalkSpeed = 0
+hum.JumpPower = 0
+hum.PlatformStand = true
+hum.AutoRotate = false
+end
+for _, p in ipairs(model:GetDescendants()) do
+if p:IsA("BasePart") then p.Anchored = true end
+end
+end)
+end
+
+-- ============================================================
+-- DANO REAL
+-- ============================================================
+local function getEffectiveDamage()
+if S.myDamageEst and S.myDamageEst > 0 then return S.myDamageEst end
+local stage = getStageInfo()
+if stage <= 2 then return 10 end
+if stage <= 5 then return 35 end
+if stage <= 10 then return 120 end
+if stage <= 18 then return 900 end
+if stage <= 25 then return 3000 end
+return 8000
+end
+
+if Hit and Hit:IsA("RemoteEvent") then
+Hit.OnClientEvent:Connect(function(d)
+if type(d) \~= "table" then return end
+local myE = getMyEntityId()
+if d.a == myE and d.k == "bite" and type(d.d) == "number" then
+S.hitCount = S.hitCount + 1
+if S.myDamageEst <= 0 then S.myDamageEst = d.d
+else S.myDamageEst = (S.myDamageEst * 0.7) + (d.d * 0.3) end
+end
+end)
+end
+
+-- ============================================================
+-- BODY BOOST / MAGNET / NOCLIP
+-- ============================================================
+local function applyBodyBoost()
+if not S.boost then return end
+local char = LocalPlayer.Character
+if not char then return end
+pcall(function()
+char:SetAttribute("BodyRadius", CFG.BR_RADIUS)
+char:SetAttribute("BodyHeight", CFG.BR_HEIGHT)
+char:SetAttribute("Length", CFG.BR_LENGTH)
+char:SetAttribute("Stride", CFG.BR_STRIDE)
+LocalPlayer:SetAttribute("Up_Magnet", CFG.BR_MAGNET)
+end)
+end
+
+task.spawn(function()
+while true do task.wait(2); applyBodyBoost() end
+end)
+
+local currentMagnet = nil
+local function applyMagnet()
+if currentMagnet and currentMagnet.Parent then currentMagnet:Destroy() end
+currentMagnet = nil
+local cfg = curMagnet()
+if cfg.size <= 0 then return end
+local _, hrp = getChar()
+if not hrp then return end
+local m = Instance.new("Part")
+m.Name = "OrbMagnetHitbox"
+m.Shape = Enum.PartType.Ball
+m.Size = Vector3.new(cfg.size, cfg.size, cfg.size)
+m.CanCollide = false; m.CanTouch = true; m.CanQuery = false
+m.Transparency = 1; m.Massless = true; m.Anchored = true
+m.CFrame = hrp.CFrame; m.Parent = workspace
+currentMagnet = m
+end
+
+local origCanCollide = {}
+local function saveCanCollide()
+origCanCollide = {}
+local char = LocalPlayer.Character
+if not char then return end
+for _, p in ipairs(char:GetDescendants()) do
+if p:IsA("BasePart") then origCanCollide[p] = p.CanCollide end
+end
+end
+local function setCanCollide(v)
+local char = LocalPlayer.Character
+if not char then return end
+for _, p in ipairs(char:GetDescendants()) do
+if p:IsA("BasePart") then p.CanCollide = v end
+end
+end
+local function restoreCanCollide()
+local char = LocalPlayer.Character
+if not char then return end
+for p, v in pairs(origCanCollide) do
+if p.Parent and p:IsA("BasePart") then p.CanCollide = v end
+end
+origCanCollide = {}
+end
+
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Blacklist
+
+-- ============================================================
+-- ALVOS
+-- ============================================================
+local function isAliveModel(m, expectedEid)
+if not m then return false end
+local ok, alive = pcall(function()
+if not m.Parent then return false end
+if m:GetAttribute("EntityId") \~= expectedEid then return false end
+if m:GetAttribute("Dead") == true then return false end
+local hp = m:GetAttribute("HP")
+if hp and hp <= 0 then return false end
+return true
+end)
+return ok and alive or false
+end
+
+local function countMobs()
+local ants = workspace:FindFirstChild("Ants")
+if not ants then return 0 end
+local n = 0
+for _, fname in ipairs({"Critters","Bots"}) do
+local f = ants:FindFirstChild(fname)
+if f then
+for _, m in ipairs(f:GetChildren()) do
+if m:IsA("Model") then
+local eid = m:GetAttribute("EntityId")
+local dead = m:GetAttribute("Dead")
+local hp = m:GetAttribute("HP") or 0
+if eid and not dead and hp > 0 then n = n + 1 end
+end
+end
+end
+end
+return n
+end
+
+local function estimateMobDamage(species, maxHp)
+return MOB_DAMAGE_TABLE[species] or (maxHp * 0.12)
+end
+
+local function isMobSafeForPlayer(mobHp, mobMaxHp, species, myHp)
+local myDmg = getEffectiveDamage()
+local mobDmg = estimateMobDamage(species, mobMaxHp)
+if myHp <= mobDmg * 2.2 then return false end
+local hitsToKill = math.max(1, math.ceil(mobHp / math.max(myDmg, 1)))
+local hitsCanTake = math.floor(myHp / math.max(mobDmg, 1))
+if hitsToKill > math.max(1, hitsCanTake - 2) then return false end
+return true
+end
+
+local MAX_MORDIDAS = 60
+
+local function findBestCombatTarget()
+local _, hrp = getChar()
+if not hrp then return nil end
+local myHp = getMyHP()
+local ants = workspace:FindFirstChild("Ants")
+if not ants then return nil end
+local dano = math.max(getEffectiveDamage(), 1)
+local agora = workspace:GetServerTimeNow()
+
+local best, bestScore = nil, -math.huge  
+for _, fname in ipairs({"Critters","Bots"}) do  
+    local f = ants:FindFirstChild(fname)  
+    if f then  
+        for _, m in ipairs(f:GetChildren()) do  
+            local eid = m:GetAttribute("EntityId")  
+            local mhp = m:GetAttribute("HP") or 0  
+            local mr = m:FindFirstChild("HumanoidRootPart")  
+            if eid and mr and mhp > 0 and not m:GetAttribute("Dead")  
+                and (m:GetAttribute("ShieldUntil") or 0) <= agora  
+                and tick() >= (ignorados[eid] or 0) then  
+                local mmax = m:GetAttribute("MaxHP") or mhp  
+                local species = m:GetAttribute("Species") or m.Name  
+                local mordidas = math.ceil(mhp / dano)  
+                if mordidas <= MAX_MORDIDAS and isMobSafeForPlayer(mhp, mmax, species, myHp) then  
+                    local stage = m:GetAttribute("Stage") or 0  
+                    local dist = (mr.Position - hrp.Position).Magnitude  
+                    local score = (m:GetAttribute("IsBoss") and 1e9 or 0)  
+                        + stage * 1e6 + math.min(mmax, 9e5) - dist * 0.1  
+                    if score > bestScore then  
+                        bestScore = score  
+                        best = {eid=eid, model=m, hp=mhp, maxHp=mmax,  
+                            species=species, stage=stage, dist=dist}  
+                    end  
+                end  
+            end  
+        end  
+    end  
+end  
+return best
+end
+
+-- ============================================================
+-- FUGA
+-- ============================================================
+local function findNearestMobPos(fromPos)
+local nearestPos, nearestDist = nil, math.huge
+local ants = workspace:FindFirstChild("Ants")
+if ants then
+for _, fname in ipairs({"Critters","Bots"}) do
+local f = ants:FindFirstChild(fname)
+if f then
+for _, m in ipairs(f:GetChildren()) do
+if m:IsA("Model") and not m:GetAttribute("Dead") then
+local mr = m:FindFirstChild("HumanoidRootPart")
+if mr then
+local d = (mr.Position - fromPos).Magnitude
+if d < nearestDist then nearestDist = d; nearestPos = mr.Position end
+end
+end
+end
+end
+end
+end
+return nearestPos
+end
+
+local function findSafeLocation(awayFrom)
+local char, hrp, hum = getChar()
+if not hrp then return nil end
+local ppos = hrp.Position
+local dir
+if awayFrom then
+local d = ppos - awayFrom
+local flat = Vector3.new(d.X, 0, d.Z)
+dir = flat.Magnitude > 0.5 and flat.Unit or Vector3.new(1, 0, 0)
+else
+dir = Vector3.new(1, 0, 0)
+end
+local bestSpot, bestScore = nil, -math.huge
+for _, dist in ipairs({120, 180, 240, 300}) do
+local dest = ppos + dir * dist
+if Vector3.new(dest.X, 0, dest.Z).Magnitude < CFG.MAX_RADIUS - 200 then
+local rp = RaycastParams.new()
+rp.FilterType = Enum.RaycastFilterType.Blacklist
+rp.FilterDescendantsInstances = {char}
+local ray = workspace:Raycast(Vector3.new(dest.X, 500, dest.Z), Vector3.new(0, -1000, 0), rp)
+if ray and ray.Position.Y > -50 and ray.Position.Y < 300 then
+local y = ray.Position.Y + (hum and hum.HipHeight or 5) + 10
+local spot = Vector3.new(dest.X, y, dest.Z)
+local orbCount = 0
+for _, orb in ipairs(clientOrbs:GetChildren()) do
+if orb.Name == "Orb" and orb:IsA("BasePart") then
+local op = orb.Position
+if op.Y > -50 and (op - spot).Magnitude < 200 then orbCount = orbCount + 1 end
+end
+end
+local mobsNear = 0
+local ants = workspace:FindFirstChild("Ants")
+if ants then
+for _, fname in ipairs({"Critters","Bots"}) do
+local f = ants:FindFirstChild(fname)
+if f then
+for _, m in ipairs(f:GetChildren()) do
+if m:IsA("Model") and not m:GetAttribute("Dead") then
+local mr = m:FindFirstChild("HumanoidRootPart")
+if mr and (mr.Position - spot).Magnitude < 180 then mobsNear = mobsNear + 1 end
+end
+end
+end
+end
+end
+local score = orbCount * 10 - mobsNear * 20
+if score > bestScore then bestScore = score; bestSpot = spot end
+end
+end
+end
+if bestSpot then return bestSpot end
+local rp = RaycastParams.new()
+rp.FilterType = Enum.RaycastFilterType.Blacklist
+rp.FilterDescendantsInstances = {char}
+local ray = workspace:Raycast(Vector3.new(0, 500, 0), Vector3.new(0, -1000, 0), rp)
+if ray then return Vector3.new(0, ray.Position.Y + 15, 0) end
+return Vector3.new(0, 100, 0)
+end
+
+local function tpCharacter(pos)
+local _, hrp = getChar()
+if not hrp then return end
+pcall(function()
+hrp.AssemblyLinearVelocity = Vector3.zero
+hrp.CFrame = CFrame.new(pos)
+end)
+end
+
+local function triggerEscape()
+if S.hpMode == "fuga" then return end
+
+local vida, vidaMax = getMyHP()  
+if vida / vidaMax >= CFG.HP_WEAK_PCT then  
+    if currentTarget then  
+        ignorados[currentTarget.eid] = tick() + CFG.IGNORE_TIME  
+    end  
+    currentTarget = nil  
+    S.originalTarget = nil  
+    lastBiteAt = 0  
+    return  
+end  
+
+print(string.format("[V17.6][ESCAPE] vida=%.0f%%", vida / vidaMax * 100))  
+S.hpMode = "fuga"  
+S.healStartedAt = tick()  
+S.lastHealPct = nil  
+S.fugaStuck = nil  
+S.fugaHighHPSince = nil  
+if currentTarget then  
+    S.originalTarget = currentTarget  
+    currentTarget = nil  
+end  
+lastBiteAt = 0  
+local _, hrp = getChar()  
+if hrp then  
+    local safePos = findSafeLocation(findNearestMobPos(hrp.Position))  
+    if safePos then tpCharacter(safePos) end  
+end
+end
+
+local function forceExitFuga(reason)
+local wasAoe = S.aoe
+local wasKillAll = S.autoKillAll
+print(string.format("[V17.6][FORCE] %s", tostring(reason)))
+S.hpMode = "normal"
+S.originalTarget = nil
+S.lastHealPct = nil
+S.fugaStuck = nil
+S.fugaHighHPSince = nil
+S.lastForceExit = tick()
+currentTarget = nil
+lastBiteAt = 0
+if wasAoe or wasKillAll then
+S.aoe = false
+S.autoKillAll = false
+task.defer(function()
+task.wait(0.15)
+if wasAoe then S.aoe = true end
+if wasKillAll then S.autoKillAll = true end
+end)
+end
+end
+
+-- ============================================================
+-- AUTO RESPAWN / PORTAL
+-- ============================================================
+local function tryAutoRespawn()
+if not S.autoRespawn then return end
+if tick() - lastRespawnTry < 0.35 then return end
+lastRespawnTry = tick()
+local isDead = false
+local char, hrp, hum = getChar()
+if LocalPlayer:GetAttribute("Dead") == true then isDead = true end
+if char and char:GetAttribute("Dead") == true then isDead = true end
+if hum and hum.Health <= 0 then isDead = true end
+if not isDead then return end
+if RespawnRemote and RespawnRemote:IsA("RemoteEvent") then safeFire(RespawnRemote) end
+local pg = LocalPlayer:FindFirstChild("PlayerGui")
+if pg then
+for _, d in ipairs(pg:GetDescendants()) do
+if (d:IsA("TextButton") or d:IsA("ImageButton")) and d.Visible then
+local t = d:IsA("TextButton") and string.lower(d.Text) or ""
+local p = string.lower(d.Name)
+if t:find("reaparecer") or t:find("respawn") or t:find("grátis") or t:find("gratis")
+or t:find("free") or t:find("revive") or p:find("respawn") then
+fireButton(d)
+end
+end
+end
+end
+end
+task.spawn(function()
+while true do task.wait(0.3); pcall(tryAutoRespawn) end
+end)
+
+local function tryAcceptXmasBoss()
+if not S.autoPortal then return end
+if tick() - lastPortalClick < 1.2 then return end
+local detected = false
+local clicked = false
+local pg = LocalPlayer:FindFirstChild("PlayerGui")
+if pg then
+for _, d in ipairs(pg:GetDescendants()) do
+if d:IsA("TextLabel") and d.Visible and d.Text then
+local tl = string.lower(d.Text)
+if tl:find("chefão de natal") or tl:find("chefao de natal")
+or tl:find("luta contra o chefe") or tl:find("krampus")
+or tl:find("ice boss") or tl:find("boss de natal") then detected = true end
+end
+end
+if detected then
+for _, d in ipairs(pg:GetDescendants()) do
+if (d:IsA("TextButton") or d:IsA("ImageButton")) and d.Visible then
+local txt = d:IsA("TextButton") and string.lower(d.Text) or ""
+if txt:find("teleportar") or txt:find("viajar") or txt:find("entrar")
+or txt:find("lutar") or txt:find("ir para") or txt:find("participar") then
+if fireButton(d) then clicked = true end
+end
+end
+end
+end
+end
+if not clicked then
+for _, d in ipairs(workspace:GetDescendants()) do
+if d:IsA("ProximityPrompt") and d.Enabled then
+local txt = string.lower(tostring(d.ActionText) .. " " .. tostring(d.ObjectText) .. " " .. d.Parent.Name)
+if txt:find("krampus") or txt:find("portal") or txt:find("xmas") or txt:find("chefão") or txt:find("natal") then
+detected = true
+pcall(function()
+if fireproximityprompt then fireproximityprompt(d)
+else d:InputHoldBegin(); d:InputHoldEnd() end
+end)
+clicked = true
+end
+end
+end
+end
+if detected and not clicked and XmasTravel then
+pcall(function()
+if XmasTravel:IsA("RemoteFunction") then XmasTravel:InvokeServer()
+elseif XmasTravel:IsA("RemoteEvent") then XmasTravel:FireServer() end
+end)
+clicked = true
+end
+if detected then
+S.portalStatus = clicked and "Chefão de Natal aceito!" or "Chefão detectado"
+lastPortalClick = tick()
+else
+S.portalStatus = "Monitorando portal"
+end
+end
+
+if Notify and Notify:IsA("RemoteEvent") then
+Notify.OnClientEvent:Connect(function(payload)
+local txt = string.lower(tostring(payload))
+if txt:find("krampus") or txt:find("portal") or txt:find("chefão") or txt:find("natal") then
+lastPortalClick = 0
+task.spawn(tryAcceptXmasBoss)
+end
+end)
+end
+
+task.spawn(function()
+while true do task.wait(0.8); pcall(tryAcceptXmasBoss) end
+end)
+
+-- ============================================================
+-- DECISÕES
+-- ============================================================
+local function shouldCollectOrbs()
+if S.isEgg then return S.enabled or S.aoe or S.autoKillAll end
+if S.hpMode == "fuga" then return true end
+if S.aoe or S.autoKillAll then return false end
+return S.enabled
+end
+
+local function canCombat()
+if S.isEgg then return false end
+if S.hpMode == "fuga" then return false end
+return S.autoKillAll or S.aoe
+end
+
+-- ============================================================
+-- HEARTBEAT DE HP / FUGA
+-- ============================================================
+RunService.Heartbeat:Connect(function()
+local anyActive = S.enabled or S.aoe or S.autoKillAll
+S.isEgg = isEggPhase()
+
+if not anyActive then  
+    S.hpMode = "normal"  
+    S.originalTarget = nil  
+    S.lastHealPct = nil  
+    S.fugaStuck = nil  
+    S.fugaHighHPSince = nil  
+    return  
+end  
+
+local char, hrp = getChar()  
+if not hrp then return end  
+local hp, maxHp = getMyHP()  
+if maxHp <= 0 then return end  
+local pct = hp / maxHp  
+
+local curStage = getStageInfo()  
+local evolved = false  
+if S.lastStage > 0 and curStage > S.lastStage then evolved = true end  
+if S.lastMyMaxHP > 0 and maxHp > S.lastMyMaxHP * 1.05 then evolved = true end  
+S.lastStage = curStage  
+S.lastMyMaxHP = maxHp  
+if evolved then table.clear(ignorados) end  
+
+if currentTarget and not S.isEgg then  
+    local mobSpecies = currentTarget.species or "?"  
+    local mobMax = currentTarget.maxHp or currentTarget.hp or 100  
+    local mobHpNow = 0  
+    pcall(function() mobHpNow = currentTarget.model:GetAttribute("HP") or mobMax end)  
+    if not isMobSafeForPlayer(mobHpNow, mobMax, mobSpecies, hp) then  
+        if S.hpMode == "normal" and (tick() - (S.lastForceExit or 0)) > CFG.FUGA_REENTER_CD then  
+            triggerEscape()  
+            return  
+        end  
+        ignorados[currentTarget.eid] = tick() + CFG.IGNORE_TIME  
+        currentTarget = nil  
+        lastBiteAt = 0  
+    end  
+end  
+
+if pct <= CFG.HP_ESCAPE_PCT and S.hpMode == "normal" then  
+    if (tick() - (S.lastForceExit or 0)) > CFG.FUGA_REENTER_CD then  
+        triggerEscape()  
+    end  
+end  
+
+if S.isEgg then  
+    if S.hpMode \~= "fuga" then S.hpMode = "normal" end  
+    currentTarget = nil  
+    lastBiteAt = 0  
+    return  
+end  
+
+if S.hpMode == "fuga" then  
+    local aHP = char:GetAttribute("HP")  
+    local aMax = char:GetAttribute("MaxHP")  
+    local attrPct = (aHP and aMax and aMax > 0) and (aHP / aMax) or pct  
+    if attrPct >= CFG.HP_RETURN_PCT then  
+        if not S.fugaHighHPSince then  
+            S.fugaHighHPSince = tick()  
+        elseif tick() - S.fugaHighHPSince >= CFG.FUGA_FULLHP_TIME then  
+            forceExitFuga("vida cheia em fuga")  
+            return  
+        end  
+    else  
+        S.fugaHighHPSince = nil  
+    end  
+
+    if not S.fugaStuck then  
+        S.fugaStuck = {startPct = pct, lastChangeAt = tick(), enteredAt = tick()}  
+    end  
+    if math.abs(pct - S.fugaStuck.startPct) > 0.03 then  
+        S.fugaStuck.startPct = pct  
+        S.fugaStuck.lastChangeAt = tick()  
+    end  
+    local stagnant = tick() - S.fugaStuck.lastChangeAt  
+    local totalTime = tick() - S.fugaStuck.enteredAt  
+    if stagnant > CFG.FUGA_STUCK_TIME or totalTime > CFG.FUGA_MAX_TIME then  
+        forceExitFuga(string.format("stuck=%.1fs total=%.1fs", stagnant, totalTime))  
+        return  
+    end  
+
+    local timeout = (tick() - S.healStartedAt) > CFG.HEAL_TIMEOUT  
+    if pct >= CFG.HP_RETURN_PCT or (evolved and pct >= 0.30) then  
+        S.hpMode = "normal"  
+        S.fugaStuck = nil  
+        S.fugaHighHPSince = nil  
+        S.lastHealPct = nil  
+        currentTarget = nil  
+        S.originalTarget = nil  
+        lastBiteAt = 0  
+    elseif pct >= CFG.HP_WEAK_PCT or timeout then  
+        S.hpMode = "weak"  
+        S.fugaStuck = nil  
+        S.fugaHighHPSince = nil  
+        S.lastHealPct = nil  
+        lastBiteAt = 0  
+    else  
+        if S.lastHealPct and pct < S.lastHealPct - 0.03 then  
+            local safePos = findSafeLocation(findNearestMobPos(hrp.Position))  
+            if safePos then tpCharacter(safePos) end  
+        end  
+        S.lastHealPct = pct  
+    end  
+else  
+    S.fugaStuck = nil  
+    S.fugaHighHPSince = nil  
+    S.lastHealPct = nil  
+    if evolved and S.hpMode \~= "normal" then  
+        S.hpMode = "normal"  
+    elseif pct >= CFG.HP_RETURN_PCT then  
+        S.hpMode = "normal"  
+    elseif pct < CFG.HP_WEAK_PCT then  
+        if S.hpMode \~= "weak" then  
+            S.hpMode = "weak"  
+            lastBiteAt = 0  
+        end  
+    end  
+end
+end)
+
+-- ============================================================
+-- ANTI-VOID
+-- ============================================================
+local lastVoidReset = 0
+local function findSafeOrbPos()
+if not clientOrbs then return nil end
+local best, bestDist = nil, math.huge
+for _, orb in ipairs(clientOrbs:GetChildren()) do
+if orb.Name == "Orb" and orb:IsA("BasePart") then
+local p = orb.Position
+if p.Y > -50 and p.Y < 300 then
+local d = p.Magnitude
+if d < bestDist then best = p; bestDist = d end
+end
+end
+end
+return best
+end
+
+RunService.Heartbeat:Connect(function()
+if not S.enabled or not S.antiVoid then return end
+local char, hrp, hum = getChar()
+if not hrp or not hum then return end
+local pos = hrp.Position
+local outOfBounds = pos.Y < CFG.FALL_Y or pos.Y > CFG.TOP_Y or Vector3.new(pos.X, 0, pos.Z).Magnitude > CFG.MAX_RADIUS
+if outOfBounds and tick() - lastVoidReset > 2 then
+lastVoidReset = tick()
+local safePos = findSafeOrbPos()
+local target = safePos and CFrame.new(safePos.X, math.max(safePos.Y + 10, 30), safePos.Z) or CFG.SAFE_CENTER
+pcall(function()
+hrp.AssemblyLinearVelocity = Vector3.zero
+hrp.CFrame = target
+end)
+end
+end)
+
+-- ============================================================
+-- NOCLIP / MAGNET SYNC
+-- ============================================================
+RunService.Heartbeat:Connect(function()
+local char, hrp, hum = getChar()
+if not hrp then return end
+if currentMagnet then
+if currentMagnet.Parent then currentMagnet.CFrame = hrp.CFrame
+elseif S.enabled and curMagnet().size > 0 then applyMagnet() end
+end
+if S.noclip and (S.hpMode == "fuga" or (S.enabled and not S.autoKillAll and not S.aoe)) then
+if char and hum then
+local filters = {char}
+if currentMagnet then table.insert(filters, currentMagnet) end
+rayParams.FilterDescendantsInstances = filters
+local result = workspace:Raycast(hrp.Position + Vector3.new(0, 10, 0), Vector3.new(0, -500, 0), rayParams)
+if result then
+local hover = char:GetAttribute("Hover") or 0
+local targetY = result.Position.Y + (hum.HipHeight or 5) + hover
+if hrp.Position.Y > targetY + 15 then
+hrp.CFrame = CFrame.new(hrp.Position.X, targetY, hrp.Position.Z)
+end
+end
+end
+end
+end)
+
+-- ============================================================
+-- COLETA DE ORBES
+-- ============================================================
+local function useTeleportOrbs()
+if S.hpMode == "fuga" or S.isEgg then return true end
+return S.mode == "teleport"
+end
+
+local function findOrbNear(ppos, maxDist, avoidPos, minAvoidDist)
+local best, bestDist = nil, maxDist
+for _, orb in ipairs(clientOrbs:GetChildren()) do
+if orb.Name == "Orb" and orb:IsA("BasePart") then
+local op = orb.Position
+if op.Y > -1000 then
+local d = (op - ppos).Magnitude
+if d < bestDist and d > 4 then
+if not avoidPos or (op - avoidPos).Magnitude >= minAvoidDist then
+best = orb; bestDist = d
+end
+end
+end
+end
+end
+return best
+end
+
+task.spawn(function()
+while true do
+task.wait(0.04)
+if not shouldCollectOrbs() or not useTeleportOrbs() then task.wait(0.1); continue end
+pcall(function()
+local _, hrp = getChar()
+if not hrp then return end
+local cfg = curSpeed()
+local avoidPos, minAvoid = nil, 0
+if S.hpMode == "fuga" then
+avoidPos = findNearestMobPos(hrp.Position)
+minAvoid = CFG.FUGA_MIN_DIST
+end
+local did = false
+for i = 1, cfg.batch do
+local orb = findOrbNear(hrp.Position, CFG.ORB_RANGE, avoidPos, minAvoid)
+if not orb then break end
+pcall(function() hrp.CFrame = CFrame.new(orb.Position.X, hrp.Position.Y, orb.Position.Z) end)
+did = true
+end
+task.wait(did and cfg.dwell or cfg.cycle)
+end)
+end
+end)
+
+task.spawn(function()
+while true do
+task.wait(0.06)
+if not shouldCollectOrbs() or useTeleportOrbs() then task.wait(0.1); continue end
+pcall(function()
+local _, hrp, hum = getChar()
+if not hrp or not hum then return end
+local cfg = curSpeed()
+if hum.WalkSpeed < cfg.ws then hum.WalkSpeed = cfg.ws end
+local orb = findOrbNear(hrp.Position, CFG.ORB_RANGE, nil, 0)
+if orb then hum:MoveTo(Vector3.new(orb.Position.X, hrp.Position.Y, orb.Position.Z)) end
+end)
+end
+end)
+
+-- ============================================================
+-- COMBATE
+-- ============================================================
+task.spawn(function()
+while true do
+task.wait(0.04)
+pcall(function()
+if not canCombat() then
+if S.isEgg then
+S.killAllStatus = "OVO: coletando orbes..."
+S.aoeStatus = "OVO: coletando orbes..."
+elseif S.hpMode == "fuga" then
+S.killAllStatus = "FUGA: orbes em segurança"
+S.aoeStatus = "FUGA: orbes em segurança"
+else
+if not S.autoKillAll then S.killAllStatus = "Desligado" end
+if not S.aoe then S.aoeStatus = "Desligado" end
+end
+return
+end
+
+local _, hrp = getChar()  
+        if not hrp then return end  
+
+        if currentTarget and not isAliveModel(currentTarget.model, currentTarget.eid) then  
+            currentTarget = nil  
+            lastBiteAt = 0  
+        end  
+
+        if not currentTarget then  
+            local newTarget = findBestCombatTarget()  
+            if not newTarget then  
+                local st = string.format("Sem alvo seguro (%d mobs)", countMobs())  
+                if S.autoKillAll then S.killAllStatus = st end  
+                if S.aoe then S.aoeStatus = st end  
+                return  
+            end  
+            currentTarget = newTarget  
+            lastBiteAt = 0  
+        end  
+
+        local myTarget = currentTarget  
+        local myModel  = myTarget.model  
+        local myEid    = myTarget.eid  
+        local mySpecies= myTarget.species  
+        if not myModel or not myModel.Parent then currentTarget = nil; return end  
+        local mr = myModel:FindFirstChild("HumanoidRootPart")  
+        if not mr then currentTarget = nil; return end  
+
+        if S.freezeMobs then freezeMob(myModel) end  
+
+        local hp = getMyHP()  
+        local curHpAttr = 0  
+        local curMaxAttr = myTarget.maxHp  
+        pcall(function()  
+            curHpAttr = myModel:GetAttribute("HP") or 0  
+            curMaxAttr = myModel:GetAttribute("MaxHP") or curMaxAttr  
+        end)  
+        if not isMobSafeForPlayer(curHpAttr, curMaxAttr, mySpecies, hp) then  
+            if S.hpMode == "normal" and (tick() - (S.lastForceExit or 0)) > CFG.FUGA_REENTER_CD then  
+                triggerEscape()  
+                return  
+            end  
+            ignorados[myEid] = tick() + CFG.IGNORE_TIME  
+            currentTarget = nil  
+            lastBiteAt = 0  
+            return  
+        end  
+
+        local now = tick()  
+        if now - lastBiteAt >= CFG.BITE_COOLDOWN then  
+            pcall(function()  
+                hrp.CFrame = CFrame.new(mr.Position + Vector3.new(0, CFG.TP_Y, 0))  
+            end)  
+            task.wait(CFG.TP_SETTLE)  
+
+            if not canCombat() then return end  
+            if not isAliveModel(myModel, myEid) then  
+                if currentTarget == myTarget then currentTarget = nil end  
+                lastBiteAt = 0  
+                return  
+            end  
+
+            local hp2 = getMyHP()  
+            local mobDmg = estimateMobDamage(mySpecies, curMaxAttr)  
+            if hp2 <= mobDmg * 1.8 then  
+                if S.hpMode == "normal" and (tick() - (S.lastForceExit or 0)) > CFG.FUGA_REENTER_CD then  
+                    triggerEscape()  
+                    return  
+                end  
+                ignorados[myEid] = tick() + CFG.IGNORE_TIME  
+                currentTarget = nil  
+                lastBiteAt = 0  
+                return  
+            end  
+
+            if S.freezeMobs then freezeMob(myModel) end  
+            safeFire(Bite, myEid)  
+            lastBiteAt = tick()  
+        end  
+
+        pcall(function()  
+            curHpAttr = myModel:GetAttribute("HP") or 0  
+            curMaxAttr = myModel:GetAttribute("MaxHP") or curMaxAttr  
+        end)  
+        local status = string.format("%s %.0fk/%.0fk", mySpecies, curHpAttr/1000, curMaxAttr/1000)  
+        local prefix = S.hpMode == "weak" and "FRACO: " or "OP: "  
+        if S.autoKillAll then S.killAllStatus = prefix .. status end  
+        if S.aoe then S.aoeStatus = prefix .. status end  
+    end)  
+end
+end)
+
+-- ============================================================
+-- AUTO-CLAIM / ROLL / EQUIP / HATCH / REBIRTH / CODES
+-- ============================================================
+local function claimAllRewards()
+if ClaimDaily then pcall(function() ClaimDaily:InvokeServer() end); task.wait(0.08) end
+if CommunityClaim then pcall(function() CommunityClaim:InvokeServer() end); task.wait(0.08) end
+if ClaimPlaytime then pcall(function() ClaimPlaytime:InvokeServer() end); task.wait(0.08) end
+if ClaimQuest then
+for i = 1, 5 do pcall(function() ClaimQuest:InvokeServer(i) end); task.wait(0.06) end
+end
+if ClaimRecord then
+for _, key in ipairs(RECORD_KEYS) do
+pcall(function() ClaimRecord:InvokeServer(key) end); task.wait(0.06)
+end
+end
+end
+
+task.spawn(function() while true do task.wait(CFG.CLAIM_INTERVAL); if S.autoClaim then claimAllRewards() end end end)
+task.spawn(function() while true do task.wait(CFG.ROLL_INTERVAL); if S.autoRoll then safeInvoke(RollMutation, 5) end end end)
+task.spawn(function() while true do task.wait(CFG.EQUIP_INTERVAL); if S.autoEquipMut and S.equipMutTarget then safeInvoke(EquipMutation, S.equipMutTarget) end end end)
+task.spawn(function() while true do task.wait(CFG.HATCH_INTERVAL); if S.autoHatch then safeInvoke(HatchPet, S.hatchType) end end end)
+task.spawn(function() while true do task.wait(CFG.EQUIP_INTERVAL * 2); if S.autoEquipPet then safeInvoke(EquipPet, "best") end end end)
+task.spawn(function() while true do task.wait(CFG.REBIRTH_INTERVAL); if S.autoRebirth then safeInvoke(Rebirth) end end end)
+
+local redeemedCodes = {}
+task.spawn(function()
+task.wait(5)
+while true do
+task.wait(2)
+for _, code in ipairs(CODES) do
+if not redeemedCodes[code] then
+local ok, res = safeInvoke(Redeem, code)
+if ok and (type(res) == "table" and res.ok == true) then
+redeemedCodes[code] = true
+print("[V17.6] Código resgatado:", code)
+end
+end
+end
+end
+end)
+
+-- ============================================================
+-- MUTATION LIST
+-- ============================================================
+local function buildMutationList()
+local seen, result = {}, {}
+local raw = LocalPlayer:GetAttribute("Mutations")
+if type(raw) == "string" then
+local ok, data = pcall(function() return HttpService:JSONDecode(raw) end)
+if ok and type(data) == "table" then
+for name, count in pairs(data) do
+local info = MUTATION_PT[name]
+table.insert(result, {id=name, nome=info and info.nome or name,
+desc=info and info.desc or "Efeito especial de mutação.", qty=count})
+seen[name] = true
+end
+end
+end
+for name, info in pairs(MUTATION_PT) do
+if not seen[name] then
+table.insert(result, {id=name, nome=info.nome, desc=info.desc, qty=0})
+end
+end
+table.sort(result, function(a, b)
+if a.qty \~= b.qty then return a.qty > b.qty end
+return a.nome < b.nome
+end)
+return result
+end
+
+-- ============================================================
+-- UI
+-- ============================================================
+local COLORS = {
+bg=Color3.fromRGB(14,16,24), card=Color3.fromRGB(24,27,40), card2=Color3.fromRGB(32,36,54),
+accent=Color3.fromRGB(0,220,150), accent2=Color3.fromRGB(120,90,255), danger=Color3.fromRGB(240,70,90),
+text=Color3.fromRGB(245,247,255), textDim=Color3.fromRGB(150,158,180), switchOff=Color3.fromRGB(55,60,82),
+}
+
+local function tween(obj, time, props, style)
+local info = TweenInfo.new(time or 0.2, style or Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local t = TweenService:Create(obj, info, props); t:Play(); return t
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "V17_6_UI"; gui.ResetOnSpawn = false; gui.DisplayOrder = 9999
+pcall(function() gui.Parent = game:GetService("CoreGui") end)
+if not gui.Parent then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+local hudBtn = Instance.new("TextButton")
+hudBtn.Size = UDim2.new(0, 32, 0, 32); hudBtn.AnchorPoint = Vector2.new(1, 0)
+hudBtn.Position = UDim2.new(1, -8, 0, 8); hudBtn.BackgroundColor3 = COLORS.card2
+hudBtn.Text = "✦"; hudBtn.TextColor3 = COLORS.accent; hudBtn.TextSize = 16
+hudBtn.Font = Enum.Font.GothamBold; hudBtn.AutoButtonColor = false; hudBtn.Parent = gui
+Instance.new("UICorner", hudBtn).CornerRadius = UDim.new(0, 9)
+local hs = Instance.new("UIStroke", hudBtn); hs.Color = COLORS.accent; hs.Thickness = 1.4
+
+local main = Instance.new("Frame")
+main.Name = "MainWindow"
+main.Size = UDim2.new(0, 265, 0, 380); main.AnchorPoint = Vector2.new(0.5, 0.5)
+main.Position = UDim2.new(0.5, 0, 0.5, 0); main.BackgroundColor3 = COLORS.bg
+main.BackgroundTransparency = 0.04; main.Visible = false; main.ClipsDescendants = true
+main.Active = true; main.Parent = gui
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 14)
+local ms = Instance.new("UIStroke", main); ms.Color = Color3.fromRGB(60,70,100); ms.Thickness = 1
+
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 32); header.BackgroundColor3 = COLORS.card
+header.Active = true; header.Parent = main
+Instance.new("UICorner", header).CornerRadius = UDim.new(0, 14)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -44, 1, 0); title.Position = UDim2.new(0, 10, 0, 0)
+title.BackgroundTransparency = 1; title.Text = "EVOLUÇÃO AUTO • V17.6"
+title.TextColor3 = COLORS.text; title.TextSize = 11; title.Font = Enum.Font.GothamBold
+title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = header
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 24, 0, 24); closeBtn.AnchorPoint = Vector2.new(1, 0.5)
+closeBtn.Position = UDim2.new(1, -6, 0.5, 0); closeBtn.BackgroundColor3 = COLORS.danger
+closeBtn.Text = "✕"; closeBtn.TextColor3 = COLORS.text; closeBtn.TextSize = 12
+closeBtn.Font = Enum.Font.GothamBold; closeBtn.AutoButtonColor = false; closeBtn.Parent = header
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+
+do
+local dragging, dragStart, startPos = false, nil, nil
+header.InputBegan:Connect(function(input)
+if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+dragging = true; dragStart = input.Position; startPos = main.Position
+input.Changed:Connect(function()
+if input.UserInputState == Enum.UserInputState.End then dragging = false end
+end)
+end
+end)
+UIS.InputChanged:Connect(function(input)
+if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+local delta = input.Position - dragStart
+main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+end
+end)
+end
+
+local tabBar = Instance.new("Frame")
+tabBar.Size = UDim2.new(1, -10, 0, 24); tabBar.Position = UDim2.new(0, 5, 0, 35)
+tabBar.BackgroundColor3 = COLORS.card; tabBar.Parent = main
+Instance.new("UICorner", tabBar).CornerRadius = UDim.new(0, 7)
+
+local tabLayout = Instance.new("UIListLayout", tabBar)
+tabLayout.FillDirection = Enum.FillDirection.Horizontal; tabLayout.Padding = UDim.new(0, 2)
+tabLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+tabLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+
+local contentArea = Instance.new("Frame")
+contentArea.Size = UDim2.new(1, -10, 1, -92); contentArea.Position = UDim2.new(0, 5, 0, 61)
+contentArea.BackgroundTransparency = 1; contentArea.Parent = main
+
+local pages = {}
+local function switchTab(name)
+for k, p in pairs(pages) do p.Visible = (k == name) end
+end
+
+local function makeTab(name, label)
+local b = Instance.new("TextButton")
+b.Size = UDim2.new(0, 44, 0, 18); b.BackgroundColor3 = COLORS.card2
+b.Text = label; b.TextColor3 = COLORS.textDim; b.TextSize = 8
+b.Font = Enum.Font.GothamBold; b.AutoButtonColor = false; b.Parent = tabBar
+Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+b.MouseButton1Click:Connect(function()
+switchTab(name)
+for _, c in ipairs(tabBar:GetChildren()) do
+if c:IsA("TextButton") then
+tween(c, 0.15, {BackgroundColor3 = COLORS.card2, TextColor3 = COLORS.textDim})
+end
+end
+tween(b, 0.15, {BackgroundColor3 = COLORS.accent, TextColor3 = COLORS.bg})
+end)
+return b
+end
+
+local function makePage(name)
+local f = Instance.new("ScrollingFrame")
+f.Size = UDim2.new(1, 0, 1, 0); f.BackgroundTransparency = 1; f.BorderSizePixel = 0
+f.ScrollBarThickness = 5; f.ScrollBarImageColor3 = COLORS.accent
+f.ScrollingEnabled = true; f.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
+f.AutomaticCanvasSize = Enum.AutomaticSize.Y; f.CanvasSize = UDim2.new(0, 0, 0, 0)
+f.Visible = false; f.ClipsDescendants = true; f.Parent = contentArea
+local layout = Instance.new("UIListLayout", f)
+layout.Padding = UDim.new(0, 4); layout.SortOrder = Enum.SortOrder.LayoutOrder
+local pad = Instance.new("Frame")
+pad.Size = UDim2.new(1, 0, 0, 18); pad.BackgroundTransparency = 1
+pad.LayoutOrder = 99999; pad.Parent = f
+pages[name] = f; return f
+end
+
+local function addCardRow(parent, titleText, subtitleText)
+local row = Instance.new("Frame")
+row.Size = UDim2.new(1, -6, 0, 34); row.BackgroundColor3 = COLORS.card; row.Parent = parent
+Instance.new("UICorner", row).CornerRadius = UDim.new(0, 7)
+local t = Instance.new("TextLabel")
+t.Size = UDim2.new(1, -56, 0, 16); t.Position = UDim2.new(0, 7, 0, 2)
+t.BackgroundTransparency = 1; t.Text = titleText; t.TextColor3 = COLORS.text
+t.TextSize = 10; t.Font = Enum.Font.GothamBold; t.TextXAlignment = Enum.TextXAlignment.Left; t.Parent = row
+local sub = Instance.new("TextLabel")
+sub.Size = UDim2.new(1, -56, 0, 13); sub.Position = UDim2.new(0, 7, 0, 18)
+sub.BackgroundTransparency = 1; sub.Text = subtitleText or ""
+sub.TextColor3 = COLORS.textDim; sub.TextSize = 7; sub.Font = Enum.Font.Gotham
+sub.TextXAlignment = Enum.TextXAlignment.Left; sub.Parent = row
+return row
+end
+
+local function addSwitch(parent, titleText, subtitleText, initialState, callback)
+local row = addCardRow(parent, titleText, subtitleText)
+local sw = Instance.new("Frame")
+sw.Size = UDim2.new(0, 32, 0, 16); sw.AnchorPoint = Vector2.new(1, 0.5)
+sw.Position = UDim2.new(1, -6, 0.5, 0)
+sw.BackgroundColor3 = initialState and COLORS.accent or COLORS.switchOff; sw.Parent = row
+Instance.new("UICorner", sw).CornerRadius = UDim.new(1, 0)
+local knob = Instance.new("Frame")
+knob.Size = UDim2.new(0, 11, 0, 11)
+knob.Position = initialState and UDim2.new(1, -13, 0.5, -5.5) or UDim2.new(0, 2, 0.5, -5.5)
+knob.BackgroundColor3 = COLORS.text; knob.Parent = sw
+Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+local state = initialState
+local btnHit = Instance.new("TextButton")
+btnHit.Size = UDim2.new(1, 0, 1, 0); btnHit.BackgroundTransparency = 1; btnHit.Text = ""; btnHit.Parent = sw
+btnHit.MouseButton1Click:Connect(function()
+state = not state
+tween(sw, 0.18, {BackgroundColor3 = state and COLORS.accent or COLORS.switchOff})
+tween(knob, 0.18, {Position = state and UDim2.new(1, -13, 0.5, -5.5) or UDim2.new(0, 2, 0.5, -5.5)})
+callback(state)
+end)
+return row
+end
+
+local function addActionRow(parent, titleText, buttons)
+local row = addCardRow(parent, titleText, "Toque para executar")
+local holder = Instance.new("Frame")
+holder.Size = UDim2.new(0, 96, 0, 24); holder.AnchorPoint = Vector2.new(1, 0.5)
+holder.Position = UDim2.new(1, -6, 0.5, 0); holder.BackgroundTransparency = 1; holder.Parent = row
+local hlay = Instance.new("UIListLayout", holder)
+hlay.FillDirection = Enum.FillDirection.Horizontal; hlay.Padding = UDim.new(0, 3)
+hlay.HorizontalAlignment = Enum.HorizontalAlignment.Right
+hlay.VerticalAlignment = Enum.VerticalAlignment.Center
+for _, b in ipairs(buttons) do
+local btn = Instance.new("TextButton")
+btn.Size = UDim2.new(0, #buttons > 1 and 44 or 90, 0, 20)
+btn.BackgroundColor3 = b.color or COLORS.accent2; btn.Text = b.text
+btn.TextColor3 = COLORS.text; btn.TextSize = 8; btn.Font = Enum.Font.GothamBold
+btn.AutoButtonColor = false; btn.Parent = holder
+Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
+btn.MouseButton1Click:Connect(function() pcall(b.callback) end)
+end
+return row
+end
+
+local tabOrbes = makeTab("orbes", "Orbes")
+makeTab("ataque", "Combate")
+makeTab("muta", "Mutações")
+makeTab("pets", "Pets")
+makeTab("extra", "Extras")
+
+local pOrbes = makePage("orbes")
+local pAtaque = makePage("ataque")
+local pMuta = makePage("muta")
+local pPets = makePage("pets")
+local pExtra = makePage("extra")
+
+addSwitch(pOrbes, "Coleta Automática", "Só coleta orbes (sem combate)", false, function(v) S.enabled = v end)
+addSwitch(pOrbes, "Modo Velocidade (SPD)", "Anda rápido e coleta", false, function(v) S.mode = v and "speed" or "teleport" end)
+addSwitch(pOrbes, "Body Boost (Gigante)", "Aumenta hitbox (coleta por toque)", false, function(v) S.boost = v; if v then applyBodyBoost() end end)
+addSwitch(pOrbes, "NoClip + Chão", "Atravessa objetos e trava no chão", false, function(v)
+S.noclip = v
+if v then saveCanCollide(); setCanCollide(false) else restoreCanCollide() end
+end)
+addSwitch(pOrbes, "Anti-Void", "Volta pro mapa se cair fora", false, function(v) S.antiVoid = v end)
+addActionRow(pOrbes, "Velocidade", {
+{text="+", color=COLORS.accent, callback=function() if S.speedLevel < 7 then S.speedLevel = S.speedLevel + 1 end end},
+{text="-", color=COLORS.danger, callback=function() if S.speedLevel > 1 then S.speedLevel = S.speedLevel - 1 end end},
+})
+addActionRow(pOrbes, "Ímã (Raio)", {
+{text="Trocar", color=COLORS.accent2, callback=function()
+S.magnetIndex = S.magnetIndex + 1
+if S.magnetIndex > #CFG.MAGNET_SIZES then S.magnetIndex = 1 end
+applyMagnet()
+end},
+})
+
+addSwitch(pAtaque, "Ataque AOE Inteligente", "Trava alvo, congela e mata até 0", false, function(v)
+S.aoe = v; currentTarget = nil; S.hitCount = 0; table.clear(ignorados)
+end)
+addSwitch(pAtaque, "Auto Kill All", "Boss e mobs fortes primeiro", false, function(v)
+S.autoKillAll = v; currentTarget = nil; lastBiteAt = 0; table.clear(ignorados)
+if v then S.killAllStatus = "Buscando alvo..." else S.killAllStatus = "Desligado" end
+end)
+addSwitch(pAtaque, "Travar Mobs (Freeze)", "Ancora mobs para impedir ataques", true, function(v) S.freezeMobs = v end)
+
+addSwitch(pMuta, "Auto Roll (5x)", "Rola mutações automaticamente", false, function(v) S.autoRoll = v end)
+addSwitch(pMuta, "Auto Equipar Alvo", "Reequipa a mutação escolhida", false, function(v) S.autoEquipMut = v end)
+addActionRow(pMuta, "Rolar Agora", {
+{text="1x", color=COLORS.accent2, callback=function() safeInvoke(RollMutation, 1) end},
+{text="5x", color=COLORS.accent, callback=function() safeInvoke(RollMutation, 5) end},
+})
+
+do
+local row = addCardRow(pMuta, "Mutação Alvo", "Toque para escolher")
+local mutTargetLbl = row:FindFirstChildWhichIsA("TextLabel")
+local b = Instance.new("TextButton")
+b.Size = UDim2.new(0, 48, 0, 20); b.AnchorPoint = Vector2.new(1, 0.5)
+b.Position = UDim2.new(1, -6, 0.5, 0); b.BackgroundColor3 = COLORS.accent
+b.Text = "Escolher"; b.TextColor3 = COLORS.bg; b.TextSize = 8; b.Font = Enum.Font.GothamBold; b.Parent = row
+Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+local pickModal
+local function closePick() if pickModal then pickModal:Destroy(); pickModal = nil end end
+local function openPick()
+closePick()
+pickModal = Instance.new("Frame")
+pickModal.Size = UDim2.new(1, 0, 1, 0); pickModal.BackgroundColor3 = Color3.new(0, 0, 0)
+pickModal.BackgroundTransparency = 0.45; pickModal.ZIndex = 500; pickModal.Active = true; pickModal.Parent = gui
+local card = Instance.new("Frame")
+card.Size = UDim2.new(0, 220, 0, 300); card.AnchorPoint = Vector2.new(0.5, 0.5)
+card.Position = UDim2.new(0.5, 0, 0.5, 0); card.BackgroundColor3 = COLORS.card
+card.ZIndex = 501; card.Parent = pickModal
+Instance.new("UICorner", card).CornerRadius = UDim.new(0, 10)
+local ttl = Instance.new("TextLabel")
+ttl.Size = UDim2.new(1, -44, 0, 30); ttl.Position = UDim2.new(0, 8, 0, 4)
+ttl.BackgroundTransparency = 1; ttl.Text = "Escolher Mutação"
+ttl.TextColor3 = COLORS.text; ttl.TextSize = 12; ttl.Font = Enum.Font.GothamBold
+ttl.TextXAlignment = Enum.TextXAlignment.Left; ttl.ZIndex = 502; ttl.Parent = card
+local xb = Instance.new("TextButton")
+xb.Size = UDim2.new(0, 26, 0, 26); xb.AnchorPoint = Vector2.new(1, 0)
+xb.Position = UDim2.new(1, -4, 0, 4); xb.BackgroundColor3 = COLORS.danger
+xb.Text = "✕"; xb.TextColor3 = COLORS.text; xb.TextSize = 12; xb.Font = Enum.Font.GothamBold
+xb.ZIndex = 503; xb.Parent = card
+Instance.new("UICorner", xb).CornerRadius = UDim.new(0, 7)
+xb.MouseButton1Click:Connect(closePick)
+local sc = Instance.new("ScrollingFrame")
+sc.Size = UDim2.new(1, -10, 1, -40); sc.Position = UDim2.new(0, 5, 0, 34)
+sc.BackgroundTransparency = 1; sc.BorderSizePixel = 0
+sc.AutomaticCanvasSize = Enum.AutomaticSize.Y; sc.CanvasSize = UDim2.new(0, 0, 0, 0)
+sc.ScrollBarThickness = 4; sc.ZIndex = 502; sc.Parent = card
+local lay = Instance.new("UIListLayout", sc); lay.Padding = UDim.new(0, 3)
+for i, m in ipairs(buildMutationList()) do
+local btn = Instance.new("TextButton")
+btn.Size = UDim2.new(1, -6, 0, 24); btn.BackgroundColor3 = COLORS.card2
+btn.Text = string.format("%s (x%d)", m.nome, m.qty); btn.TextColor3 = COLORS.text
+btn.TextSize = 10; btn.Font = Enum.Font.Gotham; btn.LayoutOrder = i
+btn.ZIndex = 503; btn.Parent = sc
+Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+btn.MouseButton1Click:Connect(function()
+S.equipMutTarget = m.id; mutTargetLbl.Text = "Alvo: " .. m.nome
+safeInvoke(EquipMutation, m.id); closePick()
+end)
+end
+pickModal.InputBegan:Connect(function(input)
+if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+closePick()
+end
+end)
+end
+b.MouseButton1Click:Connect(openPick)
+end
+
+local function openMutationInfo()
+local modal = Instance.new("Frame")
+modal.Size = UDim2.new(1, 0, 1, 0); modal.BackgroundColor3 = Color3.new(0, 0, 0)
+modal.BackgroundTransparency = 0.45; modal.ZIndex = 600; modal.Active = true; modal.Parent = gui
+local card = Instance.new("Frame")
+card.Size = UDim2.new(0, 240, 0, 320); card.AnchorPoint = Vector2.new(0.5, 0.5)
+card.Position = UDim2.new(0.5, 0, 0.5, 0); card.BackgroundColor3 = COLORS.card
+card.ZIndex = 601; card.Parent = modal
+Instance.new("UICorner", card).CornerRadius = UDim.new(0, 10)
+local ttl = Instance.new("TextLabel")
+ttl.Size = UDim2.new(1, -44, 0, 30); ttl.Position = UDim2.new(0, 8, 0, 4)
+ttl.BackgroundTransparency = 1; ttl.Text = "Dicionário de Mutações"
+ttl.TextColor3 = COLORS.accent; ttl.TextSize = 12; ttl.Font = Enum.Font.GothamBold
+ttl.TextXAlignment = Enum.TextXAlignment.Left; ttl.ZIndex = 602; ttl.Parent = card
+local xb = Instance.new("TextButton")
+xb.Size = UDim2.new(0, 26, 0, 26); xb.AnchorPoint = Vector2.new(1, 0)
+xb.Position = UDim2.new(1, -4, 0, 4); xb.BackgroundColor3 = COLORS.danger
+xb.Text = "✕"; xb.TextColor3 = COLORS.text; xb.TextSize = 12; xb.Font = Enum.Font.GothamBold
+xb.ZIndex = 603; xb.Parent = card
+Instance.new("UICorner", xb).CornerRadius = UDim.new(0, 7)
+local sc = Instance.new("ScrollingFrame")
+sc.Size = UDim2.new(1, -10, 1, -44); sc.Position = UDim2.new(0, 5, 0, 36)
+sc.BackgroundTransparency = 1; sc.BorderSizePixel = 0
+sc.AutomaticCanvasSize = Enum.AutomaticSize.Y; sc.CanvasSize = UDim2.new(0, 0, 0, 0)
+sc.ScrollBarThickness = 4; sc.ZIndex = 602; sc.Parent = card
+local lay = Instance.new("UIListLayout", sc); lay.Padding = UDim.new(0, 5)
+for i, m in ipairs(buildMutationList()) do
+local item = Instance.new("Frame")
+item.Size = UDim2.new(1, -6, 0, 38); item.BackgroundColor3 = COLORS.card2
+item.LayoutOrder = i; item.ZIndex = 603; item.Parent = sc
+Instance.new("UICorner", item).CornerRadius = UDim.new(0, 7)
+local n = Instance.new("TextLabel")
+n.Size = UDim2.new(1, -6, 0, 16); n.Position = UDim2.new(0, 5, 0, 2)
+n.BackgroundTransparency = 1
+n.Text = string.format("%s  (%s)", m.nome, m.qty > 0 and ("x" .. m.qty) or "não possui")
+n.TextColor3 = COLORS.accent; n.TextSize = 10; n.Font = Enum.Font.GothamBold
+n.TextXAlignment = Enum.TextXAlignment.Left; n.ZIndex = 604; n.Parent = item
+local d = Instance.new("TextLabel")
+d.Size = UDim2.new(1, -6, 0, 16); d.Position = UDim2.new(0, 5, 0, 18)
+d.BackgroundTransparency = 1; d.Text = m.desc; d.TextColor3 = COLORS.textDim
+d.TextSize = 8; d.Font = Enum.Font.Gotham; d.TextXAlignment = Enum.TextXAlignment.Left
+d.ZIndex = 604; d.Parent = item
+end
+xb.MouseButton1Click:Connect(function() modal:Destroy() end)
+end
+
+addActionRow(pMuta, "Informações", {{text="Ver", color=COLORS.accent2, callback=openMutationInfo}})
+
+addSwitch(pPets, "Auto Chocar", "Choca ovos automaticamente", false, function(v) S.autoHatch = v end)
+addSwitch(pPets, "Auto Melhor Pet", "Equipa o melhor pet sempre", false, function(v) S.autoEquipPet = v end)
+addActionRow(pPets, "Ovos", {
+{text="Fazenda", color=COLORS.accent, callback=function() S.hatchType = "Colony"; safeInvoke(HatchPet, "Colony") end},
+{text="Real", color=COLORS.accent2, callback=function() S.hatchType = "Royal"; safeInvoke(HatchPet, "Royal") end},
+})
+addActionRow(pPets, "Equipar", {{text="Melhor", color=COLORS.accent, callback=function() safeInvoke(EquipPet, "best") end}})
+
+-- EXTRAS (com os novos toggles)
+addSwitch(pExtra, "Auto Resgatar", "Daily, Community, Playtime, Quest, Record", false, function(v) S.autoClaim = v end)
+addSwitch(pExtra, "Auto Renascer", "Tenta renascer automaticamente", false, function(v) S.autoRebirth = v end)
+addSwitch(pExtra, "Auto Respawn (grátis)", "Clica em reaparecer ao morrer", true, function(v) S.autoRespawn = v end)
+addSwitch(pExtra, "Auto Chefão de Natal", "Aceita portal/teleporte do boss", true, function(v) S.autoPortal = v end)
+
+-- NOVO: Auto Evolve
+addSwitch(pExtra, "Auto Evolve (Instantâneo)", "Evolui na hora que Power >= Need", false, function(v) S.autoEvolve = v end)
+
+-- NOVO: Webhook
+addSwitch(pExtra, "Webhook Discord", "Envia tops globais periodicamente", false, function(v) S.webhookEnabled = v end)
+
+do
+local row = addCardRow(pExtra, "Webhook URL", "Cole o link do Discord")
+local box = Instance.new("TextBox")
+box.Size = UDim2.new(0, 140, 0, 20); box.AnchorPoint = Vector2.new(1, 0.5)
+box.Position = UDim2.new(1, -6, 0.5, 0); box.BackgroundColor3 = COLORS.card2
+box.TextColor3 = COLORS.text; box.PlaceholderText = "https://discord.com/api/webhooks/..."
+box.Text = ""; box.TextSize = 7; box.Font = Enum.Font.Gotham; box.ClearTextOnFocus = false
+box.Parent = row
+Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
+box.FocusLost:Connect(function()
+S.webhookUrl = box.Text
+end)
+end
+
+addActionRow(pExtra, "Resgatar Tudo", {
+{text="Agora", color=COLORS.accent, callback=function()
+claimAllRewards()
+for _, code in ipairs(CODES) do safeInvoke(Redeem, code) end
+end},
+})
+
+do
+local row = addCardRow(pExtra, "Código", "Digite e resgate")
+local box = Instance.new("TextBox")
+box.Size = UDim2.new(0, 84, 0, 20); box.AnchorPoint = Vector2.new(1, 0.5)
+box.Position = UDim2.new(1, -56, 0.5, 0); box.BackgroundColor3 = COLORS.card2
+box.TextColor3 = COLORS.text; box.PlaceholderText = "Código..."; box.Text = ""
+box.TextSize = 8; box.Font = Enum.Font.Gotham; box.Parent = row
+Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
+local b = Instance.new("TextButton")
+b.Size = UDim2.new(0, 48, 0, 20); b.AnchorPoint = Vector2.new(1, 0.5)
+b.Position = UDim2.new(1, -5, 0.5, 0); b.BackgroundColor3 = COLORS.accent
+b.Text = "Resgatar"; b.TextColor3 = COLORS.bg; b.TextSize = 8; b.Font = Enum.Font.GothamBold; b.Parent = row
+Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+b.MouseButton1Click:Connect(function()
+if #box.Text > 0 then safeInvoke(Redeem, box.Text) end
+end)
+end
+
+local footer = Instance.new("Frame")
+footer.Size = UDim2.new(1, -10, 0, 26); footer.AnchorPoint = Vector2.new(0.5, 1)
+footer.Position = UDim2.new(0.5, 0, 1, -4); footer.BackgroundColor3 = COLORS.card; footer.Parent = main
+Instance.new("UICorner", footer).CornerRadius = UDim.new(0, 7)
+
+local hpBarBg = Instance.new("Frame", footer)
+hpBarBg.Size = UDim2.new(0, 52, 0, 5); hpBarBg.Position = UDim2.new(0, 6, 0.5, -2.5)
+hpBarBg.BackgroundColor3 = COLORS.switchOff; hpBarBg.Parent = footer
+Instance.new("UICorner", hpBarBg).CornerRadius = UDim.new(1, 0)
+
+local hpBarFill = Instance.new("Frame", hpBarBg)
+hpBarFill.Size = UDim2.new(1, 0, 1, 0); hpBarFill.BackgroundColor3 = COLORS.accent
+Instance.new("UICorner", hpBarFill).CornerRadius = UDim.new(1, 0)
+
+local footerLbl = Instance.new("TextLabel")
+footerLbl.Size = UDim2.new(1, -66, 1, 0); footerLbl.Position = UDim2.new(0, 60, 0, 0)
+footerLbl.BackgroundTransparency = 1; footerLbl.Text = "Tudo desligado"
+footerLbl.TextColor3 = COLORS.textDim; footerLbl.TextSize = 8
+footerLbl.Font = Enum.Font.Gotham; footerLbl.TextXAlignment = Enum.TextXAlignment.Left
+footerLbl.TextTruncate = Enum.TextTruncate.AtEnd; footerLbl.Parent = footer
+
+task.spawn(function()
+while true do
+task.wait(0.35)
+local hp, maxHp = getMyHP()
+local pct = maxHp > 0 and math.clamp(hp / maxHp, 0, 1) or 0
+hpBarFill.Size = UDim2.new(pct, 0, 1, 0)
+hpBarFill.BackgroundColor3 = pct < 0.3 and COLORS.danger or (pct < 0.6 and Color3.fromRGB(240,180,50) or COLORS.accent)
+local modeTxt = "Ocioso"
+if S.isEgg then
+modeTxt = "OVO: coletando orbes"
+elseif S.hpMode == "fuga" then
+local hPct = getHumanoidPct()
+modeTxt = string.format("FUGA %.0f%%%s", pct * 100,
+hPct and string.format("(H:%.0f%%)", hPct*100) or "")
+elseif S.autoKillAll then modeTxt = S.killAllStatus
+elseif S.aoe then modeTxt = S.aoeStatus
+elseif S.enabled then modeTxt = "Coletando orbes"
+end
+if S.autoEvolve then modeTxt = modeTxt .. " | EVOLVE"
+end
+footerLbl.Text = string.format("HP %d%% • %s", math.floor(pct * 100), modeTxt)
+end
+end)
+
+local openState = false
+local function setOpen(v)
+openState = v
+if v then
+main.Visible = true; main.Size = UDim2.new(0, 248, 0, 360); main.BackgroundTransparency = 1
+tween(main, 0.2, {Size = UDim2.new(0, 265, 0, 380), BackgroundTransparency = 0.04}, Enum.EasingStyle.Back)
+else
+local t = tween(main, 0.18, {Size = UDim2.new(0, 248, 0, 360), BackgroundTransparency = 1})
+t.Completed:Connect(function() if not openState then main.Visible = false end end)
+end
+end
+
+hudBtn.MouseButton1Click:Connect(function() setOpen(not openState) end)
+closeBtn.MouseButton1Click:Connect(function() setOpen(false) end)
+switchTab("orbes")
+tween(tabOrbes, 0.15, {BackgroundColor3 = COLORS.accent, TextColor3 = COLORS.bg})
+
+task.wait(0.3)
+applyMagnet()
+
+LocalPlayer.CharacterAdded:Connect(function()
+task.wait(0.5)
+applyMagnet()
+if S.noclip then saveCanCollide(); setCanCollide(false) end
+if S.boost then applyBodyBoost() end
+S.hpMode = "normal"
+S.originalTarget = nil
+S.lastHealPct = nil
+S.fugaStuck = nil
+S.fugaHighHPSince = nil
+S.lastForceExit = 0
+currentTarget = nil
+lastBiteAt = 0
+S.myDamageEst = 0
+table.clear(ignorados)
+end)
+
+print("[V17.6] ✅ carregado — Auto Evolve + Webhook Discord")
